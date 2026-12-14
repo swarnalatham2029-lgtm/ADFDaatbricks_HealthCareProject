@@ -127,6 +127,31 @@ Prerequisites: A 64-bit Windows OS (Windows 10/11 or Windows Server) with .NET F
 
 Create LInked services
 
+Create the Linked Service to connect sql server
+	Open ADF Studio and go to the Manage tab (wrench icon on the left).
+	Select Linked services and click + New.
+	Search for your source type (e.g., SQL Server for databases or File System for local/shared folders) and click Continue.
+	Enter a Name (for example, ls_onprem_sql) and an optional description.
+
+	Route Through Your Self-Hosted IR
+		• Under Connect via integration runtime, pick your running Self-hosted integration runtime instead of the default Azure IR.
+		• Make sure the SHIR machine sits on the same network as your on-premises source (or can reach it over your local/private network) and has outbound access to Azure.
+	Fill Connection & Auth Details
+		.Server / Host: Enter your on-premises SQL Server instance name or FQDN (or folder path for a File System linked service).
+		• Database: Enter the target database name if connecting to SQL Server.
+		• Authentication type: Choose SQL authentication or Windows authentication.
+	Test and Create
+		• Click Test connection to verify that your SHIR can reach the on-premises server and authenticate.
+LInked service to ADLSGen2
+	Open ADF Studio and go to Manage (wrench icon) > Linked services > + New.
+	Search for Azure Data Lake Storage Gen2 and click Continue.
+	Give it a Name (e.g., ls_adls_gen2).
+	Leave Connect via integration runtime set to AutoResolveIntegrationRuntime
+	Authentication type: Choose System-assigned managed identity (or Account key / SAS URI for quick local testing).
+	Account selection method: Choose From Azure subscription, then pick your Azure subscription and Storage account name.
+Create DataSets
+ADF=>Author=>DataSets=>Create dataset.
+
 
 MetadataDrive pipeline
 1. Create csv file in ADLSgen2container lets say healtchare=>create config folder=>copy below CSV with for eg
@@ -134,7 +159,7 @@ config_id,source_system,source_database,source_schema,source_table,target_catalo
 1,SQL_SERVER_EHR,HealthcareEHR,audit,EHRChangeLog,healthcare_lh,bronze,EHRChangeLog,FULL,ChangeLogID,ChangeTimestamp,TRUE,,,
 2,SQL_SERVER_EHR,HealthcareEHR,ehr,Appointment,healthcare_lh,bronze,Appointment,FULL,AppointmentID,ModifiedAt,TRUE,,,
 
-2. Cra
+
 
 
 

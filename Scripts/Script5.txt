@@ -1,0 +1,124 @@
+
+USE HealthcareEHR;
+GO
+
+/* Register a new synthetic patient */
+
+DECLARE @NewPatientID BIGINT;
+
+EXEC ehr.usp_RegisterPatient
+    @MRN = 'MRN-TRAINING-9001',
+    @FirstName = 'Alex',
+    @LastName = 'Morgan',
+    @DateOfBirth = '1985-05-12',
+    @Gender = 'Other',
+    @Phone = '555-9001',
+    @Email = 'alex.morgan@example.test',
+    @City = 'Chicago',
+    @StateCode = 'IL',
+    @PatientID = @NewPatientID OUTPUT;
+
+SELECT @NewPatientID AS NewPatientID;
+GO
+
+/* Create an encounter */
+
+DECLARE @EncounterID BIGINT;
+
+EXEC ehr.usp_CreateEncounter
+    @PatientID = 1,
+    @ProviderID = 1,
+    @FacilityID = 1,
+    @EncounterType = 'Outpatient',
+    @AdmissionDate = '2026-12-01 09:30:00',
+    @ChiefComplaint = 'Routine follow-up',
+    @EncounterID = @EncounterID OUTPUT;
+
+SELECT @EncounterID AS NewEncounterID;
+GO
+
+/* Add a diagnosis */
+
+EXEC ehr.usp_AddEncounterDiagnosis
+    @EncounterID = 1,
+    @DiagnosisID = 1,
+    @DiagnosisRole = 'Primary',
+    @Notes = 'Synthetic training diagnosis';
+GO
+
+/* Create a medication order */
+
+DECLARE @MedicationOrderID BIGINT;
+
+EXEC ehr.usp_CreateMedicationOrder
+    @EncounterID = 1,
+    @ProviderID = 1,
+    @MedicationID = 1,
+    @Dose = '1 tablet',
+    @Frequency = 'Once daily',
+    @Route = 'Oral',
+    @Quantity = 30,
+    @StartDate = '2026-12-01',
+    @EndDate = '2026-12-30',
+    @Instructions = 'Synthetic test instruction',
+    @MedicationOrderID = @MedicationOrderID OUTPUT;
+
+SELECT @MedicationOrderID AS NewMedicationOrderID;
+GO
+
+/* Create a laboratory order */
+
+DECLARE @LabOrderID BIGINT;
+
+EXEC ehr.usp_CreateLabOrder
+    @EncounterID = 1,
+    @ProviderID = 1,
+    @LabTestID = 1,
+    @Priority = 'Routine',
+    @SpecimenType = 'Blood',
+    @LabOrderID = @LabOrderID OUTPUT;
+
+SELECT @LabOrderID AS NewLabOrderID;
+GO
+
+/* Save a laboratory result */
+
+EXEC ehr.usp_SaveLabResult
+    @LabOrderID = 1,
+    @ResultValue = 'Normal',
+    @NumericValue = 95,
+    @UnitOfMeasure = 'mg/dL',
+    @ReferenceRange = '70-120',
+    @ResultFlag = 'Normal',
+    @VerifiedBy = 1;
+GO
+
+/* Validate the views */
+
+SELECT TOP 20 * FROM ehr.vw_Patient;
+SELECT TOP 20 * FROM ehr.vw_EncounterDetails;
+SELECT TOP 20 * FROM ehr.vw_EncounterDiagnosis;
+SELECT TOP 20 * FROM ehr.vw_MedicationOrders;
+SELECT TOP 20 * FROM ehr.vw_LabResults;
+SELECT TOP 20 * FROM ehr.vw_PatientClinicalSummary;
+GO
+
+/* Basic data-volume checks */
+
+SELECT 'Patients' AS Entity, COUNT_BIG(*) AS RecordCount
+FROM ehr.Patient
+UNION ALL
+SELECT 'Appointments', COUNT_BIG(*) FROM ehr.Appointment
+UNION ALL
+SELECT 'Encounters', COUNT_BIG(*) FROM ehr.Encounter
+UNION ALL
+SELECT 'Diagnoses', COUNT_BIG(*) FROM ehr.EncounterDiagnosis
+UNION ALL
+SELECT 'Medication Orders', COUNT_BIG(*) FROM ehr.MedicationOrder
+UNION ALL
+SELECT 'Lab Orders', COUNT_BIG(*) FROM ehr.LabOrder
+UNION ALL
+SELECT 'Lab Results', COUNT_BIG(*) FROM ehr.LabResult
+UNION ALL
+SELECT 'Vital Signs', COUNT_BIG(*) FROM ehr.VitalSign;
+GO

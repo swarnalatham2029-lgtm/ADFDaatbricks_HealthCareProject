@@ -1,0 +1,406 @@
+
+USE HealthcareEHR;
+GO
+
+/*==============================================================
+  1. REGISTER A PATIENT
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_RegisterPatient
+(
+    @MRN             VARCHAR(30),
+    @FirstName       VARCHAR(60),
+    @LastName        VARCHAR(60),
+    @DateOfBirth     DATE,
+    @Gender          VARCHAR(20),
+    @Phone           VARCHAR(30) = NULL,
+    @Email           VARCHAR(150) = NULL,
+    @City            VARCHAR(80) = NULL,
+    @StateCode       VARCHAR(20) = NULL,
+    @PatientID       BIGINT OUTPUT
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF @DateOfBirth > CAST(GETDATE() AS DATE)
+        THROW 50001, 'Date of birth cannot be in the future.', 1;
+
+    IF EXISTS (SELECT 1 FROM ehr.Patient WHERE MRN = @MRN)
+        THROW 50002, 'MRN already exists.', 1;
+
+    BEGIN TRANSACTION;
+
+    INSERT INTO ehr.Patient
+    (
+        MRN, FirstName, LastName, DateOfBirth, Gender,
+        Phone, Email, City, StateCode
+    )
+    VALUES
+    (
+        @MRN, @FirstName, @LastName, @DateOfBirth, @Gender,
+        @Phone, @Email, @City, @StateCode
+    );
+
+    SET @PatientID = SCOPE_IDENTITY();
+
+    COMMIT TRANSACTION;
+END;
+GO
+
+/*==============================================================
+  2. CREATE AN ENCOUNTER
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_CreateEncounter
+(
+    @PatientID       BIGINT,
+    @ProviderID      INT,
+    @FacilityID      INT,
+    @EncounterType   VARCHAR(50),
+    @AdmissionDate   DATETIME2(0),
+    @ChiefComplaint  VARCHAR(500) = NULL,
+    @EncounterID     BIGINT OUTPUT
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ehr.Patient
+        WHERE PatientID = @PatientID AND IsActive = 1)
+        THROW 50003, 'Active patient not found.', 1;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ref.Provider
+        WHERE ProviderID = @ProviderID AND IsActive = 1)
+        THROW 50004, 'Active provider not found.', 1;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ref.Facility
+        WHERE FacilityID = @FacilityID AND IsActive = 1)
+        THROW 50005, 'Active facility not found.', 1;
+
+    BEGIN TRANSACTION;
+
+    INSERT INTO ehr.Encounter
+    (
+        EncounterNumber, PatientID, ProviderID, FacilityID,
+        EncounterType, EncounterStatus, AdmissionDate,
+        ChiefComplaint
+    )
+    VALUES
+    (
+        CONCAT('ENC-', REPLACE(CONVERT(VARCHAR(36),NEWID()),'-','')),
+        @PatientID, @ProviderID, @FacilityID,
+        @EncounterType, 'Open', @AdmissionDate,
+        @ChiefComplaint
+    );
+
+    SET @EncounterID = SCOPE_IDENTITY();
+
+    COMMIT TRANSACTION;
+END;
+GO
+
+/*==============================================================
+  3. ADD DIAGNOSIS TO ENCOUNTER
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_AddEncounterDiagnosis
+(
+    @EncounterID     BIGINT,
+    @DiagnosisID     INT,
+    @DiagnosisRole   VARCHAR(30) = 'Secondary',
+    @Notes           VARCHAR(500) = NULL
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ehr.Encounter WHERE EncounterID = @EncounterID)
+        THROW 50006, 'Encounter not found.', 1;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ref.Diagnosis
+        WHERE DiagnosisID = @DiagnosisID AND IsActive = 1)
+        THROW 50007, 'Active diagnosis not found.', 1;
+
+    IF EXISTS
+       (SELECT 1 FROM ehr.EncounterDiagnosis
+        WHERE EncounterID = @EncounterID
+          AND DiagnosisID = @DiagnosisID)
+        THROW 50008, 'Diagnosis already assigned to this encounter.', 1;
+
+    INSERT INTO ehr.EncounterDiagnosis
+    (
+        EncounterID, DiagnosisID, DiagnosisRole, Notes
+    )
+    VALUES
+    (
+        @EncounterID, @DiagnosisID, @DiagnosisRole, @Notes
+    );
+
+    UPDATE ehr.Encounter
+    SET ModifiedAt = SYSUTCDATETIME()
+    WHERE EncounterID = @EncounterID;
+END;
+GO
+
+/*==============================================================
+  4. CREATE MEDICATION ORDER
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_CreateMedicationOrder
+(
+    @EncounterID     BIGINT,
+    @ProviderID      INT,
+    @MedicationID    INT,
+    @Dose            VARCHAR(50),
+    @Frequency       VARCHAR(80),
+    @Route            VARCHAR(50),
+    @Quantity         DECIMAL(10,2),
+    @StartDate        DATE,
+    @EndDate          DATE = NULL,
+    @Instructions    VARCHAR(500) = NULL,
+    @MedicationOrderID BIGINT OUTPUT
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @PatientID BIGINT;
+
+    SELECT @PatientID = PatientID
+    FROM ehr.Encounter
+    WHERE EncounterID = @EncounterID;
+
+    IF @PatientID IS NULL
+        THROW 50009, 'Encounter not found.', 1;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ref.Provider
+        WHERE ProviderID = @ProviderID AND IsActive = 1)
+        THROW 50010, 'Active provider not found.', 1;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ref.Medication
+        WHERE MedicationID = @MedicationID AND IsActive = 1)
+        THROW 50011, 'Active medication not found.', 1;
+
+    IF @EndDate IS NOT NULL AND @EndDate < @StartDate
+        THROW 50012, 'Medication end date cannot precede start date.', 1;
+
+    BEGIN TRANSACTION;
+
+    INSERT INTO ehr.MedicationOrder
+    (
+        OrderNumber, EncounterID, PatientID, ProviderID,
+        MedicationID, Dose, Frequency, Route, Quantity,
+        StartDate, EndDate, Instructions
+    )
+    VALUES
+    (
+        CONCAT('RX-', REPLACE(CONVERT(VARCHAR(36),NEWID()),'-','')),
+        @EncounterID, @PatientID, @ProviderID,
+        @MedicationID, @Dose, @Frequency, @Route, @Quantity,
+        @StartDate, @EndDate, @Instructions
+    );
+
+    SET @MedicationOrderID = SCOPE_IDENTITY();
+
+    COMMIT TRANSACTION;
+END;
+GO
+
+/*==============================================================
+  5. CREATE LAB ORDER
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_CreateLabOrder
+(
+    @EncounterID     BIGINT,
+    @ProviderID      INT,
+    @LabTestID       INT,
+    @Priority        VARCHAR(20) = 'Routine',
+    @SpecimenType    VARCHAR(50) = NULL,
+    @LabOrderID      BIGINT OUTPUT
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @PatientID BIGINT;
+
+    SELECT @PatientID = PatientID
+    FROM ehr.Encounter
+    WHERE EncounterID = @EncounterID;
+
+    IF @PatientID IS NULL
+        THROW 50013, 'Encounter not found.', 1;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ref.LabTest
+        WHERE LabTestID = @LabTestID AND IsActive = 1)
+        THROW 50014, 'Active lab test not found.', 1;
+
+    BEGIN TRANSACTION;
+
+    INSERT INTO ehr.LabOrder
+    (
+        OrderNumber, EncounterID, PatientID, ProviderID,
+        LabTestID, Priority, SpecimenType
+    )
+    VALUES
+    (
+        CONCAT('LAB-', REPLACE(CONVERT(VARCHAR(36),NEWID()),'-','')),
+        @EncounterID, @PatientID, @ProviderID,
+        @LabTestID, @Priority, @SpecimenType
+    );
+
+    SET @LabOrderID = SCOPE_IDENTITY();
+
+    COMMIT TRANSACTION;
+END;
+GO
+
+/*==============================================================
+  6. RECORD / CORRECT A LAB RESULT
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_SaveLabResult
+(
+    @LabOrderID      BIGINT,
+    @ResultValue     VARCHAR(100),
+    @NumericValue    DECIMAL(18,4) = NULL,
+    @UnitOfMeasure   VARCHAR(30) = NULL,
+    @ReferenceRange  VARCHAR(80) = NULL,
+    @ResultFlag      VARCHAR(20) = NULL,
+    @VerifiedBy      INT = NULL
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ehr.LabOrder WHERE LabOrderID = @LabOrderID)
+        THROW 50015, 'Lab order not found.', 1;
+
+    BEGIN TRANSACTION;
+
+    IF EXISTS
+       (SELECT 1 FROM ehr.LabResult WHERE LabOrderID = @LabOrderID)
+    BEGIN
+        UPDATE ehr.LabResult
+        SET ResultValue = @ResultValue,
+            NumericValue = @NumericValue,
+            UnitOfMeasure = @UnitOfMeasure,
+            ReferenceRange = @ReferenceRange,
+            ResultFlag = @ResultFlag,
+            ResultStatus = 'Corrected',
+            ResultDate = SYSUTCDATETIME(),
+            VerifiedBy = @VerifiedBy,
+            ModifiedAt = SYSUTCDATETIME()
+        WHERE LabOrderID = @LabOrderID;
+    END
+    ELSE
+    BEGIN
+        INSERT INTO ehr.LabResult
+        (
+            LabOrderID, ResultValue, NumericValue,
+            UnitOfMeasure, ReferenceRange, ResultFlag,
+            ResultStatus, ResultDate, VerifiedBy
+        )
+        VALUES
+        (
+            @LabOrderID, @ResultValue, @NumericValue,
+            @UnitOfMeasure, @ReferenceRange, @ResultFlag,
+            'Final', SYSUTCDATETIME(), @VerifiedBy
+        );
+    END;
+
+    UPDATE ehr.LabOrder
+    SET OrderStatus = 'Completed',
+        ModifiedAt = SYSUTCDATETIME()
+    WHERE LabOrderID = @LabOrderID;
+
+    COMMIT TRANSACTION;
+END;
+GO
+
+/*==============================================================
+  7. CLOSE AN ENCOUNTER
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_CloseEncounter
+(
+    @EncounterID BIGINT,
+    @DischargeDate DATETIME2(0)
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS
+       (SELECT 1 FROM ehr.Encounter WHERE EncounterID = @EncounterID)
+        THROW 50016, 'Encounter not found.', 1;
+
+    IF EXISTS
+       (SELECT 1 FROM ehr.Encounter
+        WHERE EncounterID = @EncounterID
+          AND @DischargeDate < AdmissionDate)
+        THROW 50017, 'Discharge date cannot precede admission date.', 1;
+
+    UPDATE ehr.Encounter
+    SET EncounterStatus = 'Completed',
+        DischargeDate = @DischargeDate,
+        ModifiedAt = SYSUTCDATETIME()
+    WHERE EncounterID = @EncounterID;
+END;
+GO
+
+/*==============================================================
+  8. INCREMENTAL EXTRACTION PROCEDURE
+  Used by ADF / Databricks as a watermark-based example.
+==============================================================*/
+
+CREATE OR ALTER PROCEDURE ehr.usp_GetEncounterChanges
+(
+    @FromModifiedAt DATETIME2(3),
+    @ToModifiedAt   DATETIME2(3)
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @ToModifiedAt <= @FromModifiedAt
+        THROW 50018, 'Upper watermark must be greater than lower watermark.', 1;
+
+    SELECT
+        EncounterID,
+        EncounterNumber,
+        PatientID,
+        ProviderID,
+        FacilityID,
+        AppointmentID,
+        EncounterType,
+        EncounterStatus,
+        AdmissionDate,
+        DischargeDate,
+        ChiefComplaint,
+        CreatedAt,
+        ModifiedAt
+    FROM ehr.Encounter
+    WHERE ModifiedAt > @FromModifiedAt
+      AND ModifiedAt <= @ToModifiedAt
+    ORDER BY ModifiedAt, EncounterID;
+END;
+GO

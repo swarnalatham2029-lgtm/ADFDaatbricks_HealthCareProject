@@ -1,0 +1,476 @@
+
+/*==============================================================
+  PROJECT : ENTERPRISE HEALTHCARE EHR
+  DATABASE: HealthcareEHR
+  PURPOSE : Synthetic EHR source system for data engineering POC
+  PLATFORM: Microsoft SQL Server 2019+ (T-SQL)
+  DATA    : Entirely synthetic; no real patient information
+==============================================================*/
+
+USE master;
+GO
+
+IF DB_ID('HealthcareEHR') IS NULL
+    CREATE DATABASE HealthcareEHR;
+GO
+
+USE HealthcareEHR;
+GO
+
+/*==============================================================
+  1. SCHEMAS
+==============================================================*/
+
+IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'ehr')
+    EXEC('CREATE SCHEMA ehr');
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'ref')
+    EXEC('CREATE SCHEMA ref');
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'audit')
+    EXEC('CREATE SCHEMA audit');
+GO
+
+/*==============================================================
+  2. REFERENCE / MASTER TABLES
+==============================================================*/
+
+CREATE TABLE ref.Facility
+(
+    FacilityID       INT IDENTITY(1,1) PRIMARY KEY,
+    FacilityCode     VARCHAR(20) NOT NULL UNIQUE,
+    FacilityName     VARCHAR(150) NOT NULL,
+    FacilityType     VARCHAR(50) NOT NULL,
+    AddressLine      VARCHAR(200) NULL,
+    City             VARCHAR(80) NULL,
+    StateCode        VARCHAR(20) NULL,
+    PostalCode       VARCHAR(15) NULL,
+    IsActive         BIT NOT NULL DEFAULT 1,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+
+CREATE TABLE ref.Department
+(
+    DepartmentID     INT IDENTITY(1,1) PRIMARY KEY,
+    DepartmentCode   VARCHAR(20) NOT NULL UNIQUE,
+    DepartmentName   VARCHAR(100) NOT NULL,
+    IsActive         BIT NOT NULL DEFAULT 1
+);
+GO
+
+CREATE TABLE ref.Provider
+(
+    ProviderID       INT IDENTITY(1,1) PRIMARY KEY,
+    ProviderCode     VARCHAR(30) NOT NULL UNIQUE,
+    FirstName        VARCHAR(60) NOT NULL,
+    LastName         VARCHAR(60) NOT NULL,
+    Specialty        VARCHAR(100) NULL,
+    DepartmentID     INT NULL,
+    FacilityID       INT NULL,
+    NPI              VARCHAR(20) NULL,
+    Email            VARCHAR(150) NULL,
+    IsActive         BIT NOT NULL DEFAULT 1,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_Provider_Department
+        FOREIGN KEY (DepartmentID)
+        REFERENCES ref.Department(DepartmentID),
+
+    CONSTRAINT FK_Provider_Facility
+        FOREIGN KEY (FacilityID)
+        REFERENCES ref.Facility(FacilityID)
+);
+GO
+
+CREATE TABLE ref.Diagnosis
+(
+    DiagnosisID      INT IDENTITY(1,1) PRIMARY KEY,
+    DiagnosisCode    VARCHAR(20) NOT NULL UNIQUE,
+    DiagnosisSystem  VARCHAR(30) NOT NULL DEFAULT 'ICD-10-CM',
+    DiagnosisName    VARCHAR(200) NOT NULL,
+    Category         VARCHAR(100) NULL,
+    IsActive         BIT NOT NULL DEFAULT 1
+);
+GO
+
+CREATE TABLE ref.Medication
+(
+    MedicationID     INT IDENTITY(1,1) PRIMARY KEY,
+    MedicationCode   VARCHAR(30) NOT NULL UNIQUE,
+    MedicationName   VARCHAR(150) NOT NULL,
+    Strength         VARCHAR(50) NULL,
+    DosageForm       VARCHAR(50) NULL,
+    Route            VARCHAR(50) NULL,
+    IsActive         BIT NOT NULL DEFAULT 1
+);
+GO
+
+CREATE TABLE ref.LabTest
+(
+    LabTestID        INT IDENTITY(1,1) PRIMARY KEY,
+    TestCode         VARCHAR(30) NOT NULL UNIQUE,
+    TestName         VARCHAR(150) NOT NULL,
+    Category         VARCHAR(80) NULL,
+    UnitOfMeasure    VARCHAR(30) NULL,
+    IsActive         BIT NOT NULL DEFAULT 1
+);
+GO
+
+/*==============================================================
+  3. PATIENT
+==============================================================*/
+
+CREATE TABLE ehr.Patient
+(
+    PatientID        BIGINT IDENTITY(1,1) PRIMARY KEY,
+    MRN              VARCHAR(30) NOT NULL UNIQUE,
+    FirstName        VARCHAR(60) NOT NULL,
+    LastName         VARCHAR(60) NOT NULL,
+    DateOfBirth      DATE NOT NULL,
+    Gender           VARCHAR(20) NOT NULL,
+    Phone            VARCHAR(30) NULL,
+    Email            VARCHAR(150) NULL,
+    AddressLine      VARCHAR(200) NULL,
+    City             VARCHAR(80) NULL,
+    StateCode        VARCHAR(20) NULL,
+    PostalCode       VARCHAR(15) NULL,
+    EmergencyContactName  VARCHAR(120) NULL,
+    EmergencyContactPhone VARCHAR(30) NULL,
+    PreferredLanguage VARCHAR(50) NULL,
+    RegistrationDate DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    IsActive         BIT NOT NULL DEFAULT 1,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT CK_Patient_Gender
+        CHECK (Gender IN ('Male','Female','Other','Unknown')),
+
+    CONSTRAINT CK_Patient_DOB
+        CHECK (DateOfBirth <= CAST(GETDATE() AS DATE))
+);
+GO
+
+/*==============================================================
+  4. APPOINTMENT
+==============================================================*/
+
+CREATE TABLE ehr.Appointment
+(
+    AppointmentID    BIGINT IDENTITY(1,1) PRIMARY KEY,
+    AppointmentNumber VARCHAR(30) NOT NULL UNIQUE,
+    PatientID        BIGINT NOT NULL,
+    ProviderID       INT NOT NULL,
+    FacilityID       INT NOT NULL,
+    AppointmentDate  DATETIME2(0) NOT NULL,
+    AppointmentType  VARCHAR(50) NOT NULL,
+    AppointmentStatus VARCHAR(30) NOT NULL DEFAULT 'Scheduled',
+    Reason           VARCHAR(300) NULL,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_Appointment_Patient
+        FOREIGN KEY (PatientID) REFERENCES ehr.Patient(PatientID),
+
+    CONSTRAINT FK_Appointment_Provider
+        FOREIGN KEY (ProviderID) REFERENCES ref.Provider(ProviderID),
+
+    CONSTRAINT FK_Appointment_Facility
+        FOREIGN KEY (FacilityID) REFERENCES ref.Facility(FacilityID),
+
+    CONSTRAINT CK_Appointment_Status
+        CHECK (AppointmentStatus IN
+        ('Scheduled','Confirmed','Completed','Cancelled','NoShow'))
+);
+GO
+
+/*==============================================================
+  5. ENCOUNTER
+==============================================================*/
+
+CREATE TABLE ehr.Encounter
+(
+    EncounterID      BIGINT IDENTITY(1,1) PRIMARY KEY,
+    EncounterNumber  VARCHAR(30) NOT NULL UNIQUE,
+    PatientID        BIGINT NOT NULL,
+    ProviderID       INT NOT NULL,
+    FacilityID       INT NOT NULL,
+    AppointmentID    BIGINT NULL,
+    EncounterType    VARCHAR(50) NOT NULL,
+    EncounterStatus  VARCHAR(30) NOT NULL DEFAULT 'Open',
+    AdmissionDate    DATETIME2(0) NOT NULL,
+    DischargeDate    DATETIME2(0) NULL,
+    ChiefComplaint   VARCHAR(500) NULL,
+    ClinicalNotes    VARCHAR(MAX) NULL,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_Encounter_Patient
+        FOREIGN KEY (PatientID) REFERENCES ehr.Patient(PatientID),
+
+    CONSTRAINT FK_Encounter_Provider
+        FOREIGN KEY (ProviderID) REFERENCES ref.Provider(ProviderID),
+
+    CONSTRAINT FK_Encounter_Facility
+        FOREIGN KEY (FacilityID) REFERENCES ref.Facility(FacilityID),
+
+    CONSTRAINT FK_Encounter_Appointment
+        FOREIGN KEY (AppointmentID) REFERENCES ehr.Appointment(AppointmentID),
+
+    CONSTRAINT CK_Encounter_Status
+        CHECK (EncounterStatus IN
+        ('Open','InProgress','Completed','Cancelled')),
+
+    CONSTRAINT CK_Encounter_Dates
+        CHECK (DischargeDate IS NULL OR DischargeDate >= AdmissionDate)
+);
+GO
+
+/*==============================================================
+  6. ENCOUNTER DIAGNOSIS
+==============================================================*/
+
+CREATE TABLE ehr.EncounterDiagnosis
+(
+    EncounterDiagnosisID BIGINT IDENTITY(1,1) PRIMARY KEY,
+    EncounterID      BIGINT NOT NULL,
+    DiagnosisID      INT NOT NULL,
+    DiagnosisRole    VARCHAR(30) NOT NULL DEFAULT 'Secondary',
+    DiagnosisDate    DATE NOT NULL DEFAULT CAST(GETDATE() AS DATE),
+    Notes            VARCHAR(500) NULL,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_EncounterDiagnosis_Encounter
+        FOREIGN KEY (EncounterID) REFERENCES ehr.Encounter(EncounterID),
+
+    CONSTRAINT FK_EncounterDiagnosis_Diagnosis
+        FOREIGN KEY (DiagnosisID) REFERENCES ref.Diagnosis(DiagnosisID),
+
+    CONSTRAINT UQ_EncounterDiagnosis
+        UNIQUE (EncounterID, DiagnosisID),
+
+    CONSTRAINT CK_Diagnosis_Role
+        CHECK (DiagnosisRole IN ('Primary','Secondary'))
+);
+GO
+
+/*==============================================================
+  7. PATIENT ALLERGY
+==============================================================*/
+
+CREATE TABLE ehr.PatientAllergy
+(
+    PatientAllergyID BIGINT IDENTITY(1,1) PRIMARY KEY,
+    PatientID        BIGINT NOT NULL,
+    AllergyName      VARCHAR(150) NOT NULL,
+    Reaction         VARCHAR(300) NULL,
+    Severity         VARCHAR(30) NULL,
+    OnsetDate        DATE NULL,
+    AllergyStatus    VARCHAR(30) NOT NULL DEFAULT 'Active',
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_PatientAllergy_Patient
+        FOREIGN KEY (PatientID) REFERENCES ehr.Patient(PatientID),
+
+    CONSTRAINT CK_Allergy_Severity
+        CHECK (Severity IS NULL OR Severity IN
+        ('Mild','Moderate','Severe','Unknown'))
+);
+GO
+
+/*==============================================================
+  8. MEDICATION ORDER
+==============================================================*/
+
+CREATE TABLE ehr.MedicationOrder
+(
+    MedicationOrderID BIGINT IDENTITY(1,1) PRIMARY KEY,
+    OrderNumber      VARCHAR(30) NOT NULL UNIQUE,
+    EncounterID      BIGINT NOT NULL,
+    PatientID        BIGINT NOT NULL,
+    ProviderID       INT NOT NULL,
+    MedicationID     INT NOT NULL,
+    Dose             VARCHAR(50) NOT NULL,
+    Frequency        VARCHAR(80) NOT NULL,
+    Route            VARCHAR(50) NULL,
+    Quantity         DECIMAL(10,2) NULL,
+    StartDate        DATE NOT NULL,
+    EndDate          DATE NULL,
+    OrderStatus      VARCHAR(30) NOT NULL DEFAULT 'Active',
+    Instructions     VARCHAR(500) NULL,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_MedOrder_Encounter
+        FOREIGN KEY (EncounterID) REFERENCES ehr.Encounter(EncounterID),
+
+    CONSTRAINT FK_MedOrder_Patient
+        FOREIGN KEY (PatientID) REFERENCES ehr.Patient(PatientID),
+
+    CONSTRAINT FK_MedOrder_Provider
+        FOREIGN KEY (ProviderID) REFERENCES ref.Provider(ProviderID),
+
+    CONSTRAINT FK_MedOrder_Medication
+        FOREIGN KEY (MedicationID) REFERENCES ref.Medication(MedicationID),
+
+    CONSTRAINT CK_MedOrder_Dates
+        CHECK (EndDate IS NULL OR EndDate >= StartDate),
+
+    CONSTRAINT CK_MedOrder_Status
+        CHECK (OrderStatus IN
+        ('Active','Completed','Cancelled','OnHold'))
+);
+GO
+
+/*==============================================================
+  9. LAB ORDER
+==============================================================*/
+
+CREATE TABLE ehr.LabOrder
+(
+    LabOrderID       BIGINT IDENTITY(1,1) PRIMARY KEY,
+    OrderNumber      VARCHAR(30) NOT NULL UNIQUE,
+    EncounterID      BIGINT NOT NULL,
+    PatientID        BIGINT NOT NULL,
+    ProviderID       INT NOT NULL,
+    LabTestID        INT NOT NULL,
+    OrderDate        DATETIME2(0) NOT NULL DEFAULT SYSUTCDATETIME(),
+    Priority         VARCHAR(20) NOT NULL DEFAULT 'Routine',
+    OrderStatus      VARCHAR(30) NOT NULL DEFAULT 'Ordered',
+    SpecimenType     VARCHAR(50) NULL,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_LabOrder_Encounter
+        FOREIGN KEY (EncounterID) REFERENCES ehr.Encounter(EncounterID),
+
+    CONSTRAINT FK_LabOrder_Patient
+        FOREIGN KEY (PatientID) REFERENCES ehr.Patient(PatientID),
+
+    CONSTRAINT FK_LabOrder_Provider
+        FOREIGN KEY (ProviderID) REFERENCES ref.Provider(ProviderID),
+
+    CONSTRAINT FK_LabOrder_Test
+        FOREIGN KEY (LabTestID) REFERENCES ref.LabTest(LabTestID),
+
+    CONSTRAINT CK_LabOrder_Status
+        CHECK (OrderStatus IN
+        ('Ordered','Collected','InProgress','Completed','Cancelled'))
+);
+GO
+
+/*==============================================================
+  10. LAB RESULT
+==============================================================*/
+
+CREATE TABLE ehr.LabResult
+(
+    LabResultID      BIGINT IDENTITY(1,1) PRIMARY KEY,
+    LabOrderID       BIGINT NOT NULL,
+    ResultValue      VARCHAR(100) NULL,
+    NumericValue     DECIMAL(18,4) NULL,
+    UnitOfMeasure    VARCHAR(30) NULL,
+    ReferenceRange   VARCHAR(80) NULL,
+    ResultFlag       VARCHAR(20) NULL,
+    ResultStatus     VARCHAR(30) NOT NULL DEFAULT 'Preliminary',
+    ResultDate       DATETIME2(0) NULL,
+    VerifiedBy       INT NULL,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ModifiedAt       DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_LabResult_Order
+        FOREIGN KEY (LabOrderID) REFERENCES ehr.LabOrder(LabOrderID),
+
+    CONSTRAINT FK_LabResult_Verifier
+        FOREIGN KEY (VerifiedBy) REFERENCES ref.Provider(ProviderID),
+
+    CONSTRAINT CK_LabResult_Flag
+        CHECK (ResultFlag IS NULL OR ResultFlag IN
+        ('Low','Normal','High','Critical','Abnormal')),
+
+    CONSTRAINT CK_LabResult_Status
+        CHECK (ResultStatus IN
+        ('Preliminary','Final','Corrected','Cancelled'))
+);
+GO
+
+/*==============================================================
+  11. VITAL SIGNS
+==============================================================*/
+
+CREATE TABLE ehr.VitalSign
+(
+    VitalSignID      BIGINT IDENTITY(1,1) PRIMARY KEY,
+    EncounterID      BIGINT NOT NULL,
+    PatientID        BIGINT NOT NULL,
+    RecordedAt       DATETIME2(0) NOT NULL,
+    SystolicBP       SMALLINT NULL,
+    DiastolicBP      SMALLINT NULL,
+    HeartRate        SMALLINT NULL,
+    RespiratoryRate  SMALLINT NULL,
+    TemperatureC     DECIMAL(4,1) NULL,
+    OxygenSaturation DECIMAL(5,2) NULL,
+    HeightCM         DECIMAL(6,2) NULL,
+    WeightKG         DECIMAL(6,2) NULL,
+    BMI              DECIMAL(5,2) NULL,
+    CreatedAt        DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    CONSTRAINT FK_Vital_Encounter
+        FOREIGN KEY (EncounterID) REFERENCES ehr.Encounter(EncounterID),
+
+    CONSTRAINT FK_Vital_Patient
+        FOREIGN KEY (PatientID) REFERENCES ehr.Patient(PatientID)
+);
+GO
+
+/*==============================================================
+  12. AUDIT / ETL CHANGE LOG
+==============================================================*/
+
+CREATE TABLE audit.EHRChangeLog
+(
+    ChangeLogID      BIGINT IDENTITY(1,1) PRIMARY KEY,
+    EntityName       VARCHAR(100) NOT NULL,
+    EntityID         BIGINT NOT NULL,
+    ChangeType       VARCHAR(20) NOT NULL,
+    ChangeTimestamp  DATETIME2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    ChangedBy        VARCHAR(128) NOT NULL DEFAULT ORIGINAL_LOGIN(),
+    CorrelationID    UNIQUEIDENTIFIER NULL
+);
+GO
+
+/*==============================================================
+  13. INDEXES FOR COMMON EHR ACCESS PATTERNS
+==============================================================*/
+
+CREATE INDEX IX_Patient_Name
+ON ehr.Patient(LastName, FirstName);
+
+CREATE INDEX IX_Patient_ModifiedAt
+ON ehr.Patient(ModifiedAt)
+INCLUDE (MRN, IsActive);
+
+CREATE INDEX IX_Encounter_Patient_Date
+ON ehr.Encounter(PatientID, AdmissionDate DESC);
+
+CREATE INDEX IX_Encounter_ModifiedAt
+ON ehr.Encounter(ModifiedAt)
+INCLUDE (EncounterNumber, PatientID, EncounterStatus);
+
+CREATE INDEX IX_Appointment_Date_Status
+ON ehr.Appointment(AppointmentDate, AppointmentStatus);
+
+CREATE INDEX IX_LabOrder_Patient_Date
+ON ehr.LabOrder(PatientID, OrderDate DESC);
+
+CREATE INDEX IX_MedicationOrder_Patient
+ON ehr.MedicationOrder(PatientID, StartDate DESC);
+
+CREATE INDEX IX_VitalSign_Encounter_Date
+ON ehr.VitalSign(EncounterID, RecordedAt DESC);
+GO

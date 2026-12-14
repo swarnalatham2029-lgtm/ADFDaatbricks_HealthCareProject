@@ -1,0 +1,330 @@
+
+USE HealthcareEHR;
+GO
+
+/*==============================================================
+  1. MASTER DATA
+==============================================================*/
+
+INSERT INTO ref.Facility
+(FacilityCode, FacilityName, FacilityType, City, StateCode)
+VALUES
+('FAC001','Central General Hospital','Hospital','Chicago','IL'),
+('FAC002','North Medical Center','Hospital','Chicago','IL'),
+('FAC003','Westside Clinic','Clinic','Chicago','IL'),
+('FAC004','East Diagnostic Center','Diagnostic Center','Chicago','IL'),
+('FAC005','South Family Practice','Clinic','Chicago','IL');
+
+INSERT INTO ref.Department (DepartmentCode, DepartmentName)
+VALUES
+('CARD','Cardiology'),
+('GEN','General Medicine'),
+('ORTH','Orthopedics'),
+('NEUR','Neurology'),
+('PED','Pediatrics'),
+('LAB','Laboratory');
+
+INSERT INTO ref.Provider
+(ProviderCode, FirstName, LastName, Specialty, DepartmentID, FacilityID, NPI, Email)
+SELECT
+    CONCAT('PRV', RIGHT('000' + CAST(n AS VARCHAR(3)),3)),
+    CONCAT('Provider',n),
+    CONCAT('Doctor',n),
+    CASE n % 5
+      WHEN 0 THEN 'Cardiology'
+      WHEN 1 THEN 'General Medicine'
+      WHEN 2 THEN 'Orthopedics'
+      WHEN 3 THEN 'Neurology'
+      ELSE 'Pediatrics'
+    END,
+    (n % 5) + 1,
+    (n % 5) + 1,
+    CONCAT('NPI',RIGHT('0000000000' + CAST(n AS VARCHAR(10)),10)),
+    CONCAT('provider',n,'@example.test')
+FROM
+(
+    SELECT TOP (30) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+    FROM sys.all_objects a CROSS JOIN sys.all_objects b
+) x;
+
+INSERT INTO ref.Diagnosis
+(DiagnosisCode, DiagnosisName, Category)
+VALUES
+('I10','Essential hypertension','Cardiovascular'),
+('E11.9','Type 2 diabetes mellitus','Endocrine'),
+('J06.9','Acute upper respiratory infection','Respiratory'),
+('J18.9','Pneumonia, unspecified','Respiratory'),
+('M54.5','Low back pain','Musculoskeletal'),
+('R51.9','Headache','Neurology'),
+('E78.5','Hyperlipidemia','Endocrine'),
+('N39.0','Urinary tract infection','Urology'),
+('K21.9','Gastro-esophageal reflux disease','Gastroenterology'),
+('G43.909','Migraine, unspecified','Neurology');
+
+INSERT INTO ref.Medication
+(MedicationCode, MedicationName, Strength, DosageForm, Route)
+VALUES
+('MED001','Metformin','500 mg','Tablet','Oral'),
+('MED002','Lisinopril','10 mg','Tablet','Oral'),
+('MED003','Atorvastatin','20 mg','Tablet','Oral'),
+('MED004','Amoxicillin','500 mg','Capsule','Oral'),
+('MED005','Omeprazole','20 mg','Capsule','Oral'),
+('MED006','Ibuprofen','200 mg','Tablet','Oral'),
+('MED007','Amlodipine','5 mg','Tablet','Oral');
+
+INSERT INTO ref.LabTest
+(TestCode, TestName, Category, UnitOfMeasure)
+VALUES
+('CBC','Complete Blood Count','Hematology','various'),
+('CMP','Comprehensive Metabolic Panel','Chemistry','various'),
+('GLU','Blood Glucose','Chemistry','mg/dL'),
+('HBA1C','Hemoglobin A1c','Chemistry','%'),
+('LIPID','Lipid Profile','Chemistry','mg/dL'),
+('CREAT','Creatinine','Chemistry','mg/dL'),
+('TSH','Thyroid Stimulating Hormone','Endocrinology','mIU/L');
+GO
+
+/*==============================================================
+  2. SYNTHETIC PATIENTS
+==============================================================*/
+
+;WITH N AS
+(
+    SELECT TOP (500)
+        ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+    FROM sys.all_objects a CROSS JOIN sys.all_objects b
+)
+INSERT INTO ehr.Patient
+(
+    MRN, FirstName, LastName, DateOfBirth, Gender,
+    Phone, Email, AddressLine, City, StateCode, PostalCode,
+    EmergencyContactName, EmergencyContactPhone,
+    PreferredLanguage, RegistrationDate
+)
+SELECT
+    CONCAT('MRN',RIGHT('000000' + CAST(n AS VARCHAR(6)),6)),
+    CHOOSE((n % 10)+1,'James','Mary','Robert','Patricia','John',
+           'Jennifer','Michael','Linda','William','Elizabeth'),
+    CHOOSE((n % 10)+1,'Smith','Johnson','Brown','Davis','Wilson',
+           'Miller','Taylor','Anderson','Thomas','Jackson'),
+    DATEADD(DAY,-(ABS(CHECKSUM(NEWID())) % 25000),CAST('2025-01-01' AS DATE)),
+    CHOOSE((n % 4)+1,'Male','Female','Other','Unknown'),
+    CONCAT('555-',RIGHT('0000000' + CAST(n AS VARCHAR(7)),7)),
+    CONCAT('patient',n,'@example.test'),
+    CONCAT(n,' Example Street'),
+    'Chicago',
+    'IL',
+    RIGHT('00000' + CAST(60000 + (n % 999) AS VARCHAR(5)),5),
+    CONCAT('Emergency Contact ',n),
+    CONCAT('555-',RIGHT('0000000' + CAST(n+500 AS VARCHAR(7)),7)),
+    CHOOSE((n % 4)+1,'English','Spanish','Polish','Other'),
+    DATEADD(DAY,-(n % 1500),SYSUTCDATETIME())
+FROM N;
+GO
+
+/*==============================================================
+  3. SYNTHETIC APPOINTMENTS
+==============================================================*/
+
+;WITH N AS
+(
+    SELECT TOP (1000)
+        ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+    FROM sys.all_objects a CROSS JOIN sys.all_objects b
+)
+INSERT INTO ehr.Appointment
+(
+    AppointmentNumber, PatientID, ProviderID, FacilityID,
+    AppointmentDate, AppointmentType, AppointmentStatus, Reason
+)
+SELECT
+    CONCAT('APT',RIGHT('000000' + CAST(n AS VARCHAR(6)),6)),
+    ((n - 1) % 500) + 1,
+    ((n - 1) % 30) + 1,
+    ((n - 1) % 5) + 1,
+    DATEADD(DAY,-(n % 365),SYSUTCDATETIME()),
+    CHOOSE((n % 4)+1,'Consultation','Follow-up','Annual Checkup','Diagnostic'),
+    CASE n % 10
+       WHEN 0 THEN 'Cancelled'
+       WHEN 1 THEN 'NoShow'
+       WHEN 2 THEN 'Scheduled'
+       ELSE 'Completed'
+    END,
+    'Synthetic appointment reason'
+FROM N;
+GO
+
+/*==============================================================
+  4. SYNTHETIC ENCOUNTERS
+==============================================================*/
+
+;WITH N AS
+(
+    SELECT TOP (1500)
+        ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+    FROM sys.all_objects a CROSS JOIN sys.all_objects b
+)
+INSERT INTO ehr.Encounter
+(
+    EncounterNumber, PatientID, ProviderID, FacilityID,
+    AppointmentID, EncounterType, EncounterStatus,
+    AdmissionDate, DischargeDate, ChiefComplaint, ClinicalNotes
+)
+SELECT
+    CONCAT('ENC',RIGHT('000000' + CAST(n AS VARCHAR(6)),6)),
+    ((n - 1) % 500) + 1,
+    ((n - 1) % 30) + 1,
+    ((n - 1) % 5) + 1,
+    CASE WHEN n <= 1000 THEN n ELSE NULL END,
+    CHOOSE((n % 4)+1,'Outpatient','Inpatient','Emergency','Telehealth'),
+    CASE WHEN n % 8 = 0 THEN 'Open'
+         WHEN n % 8 = 1 THEN 'InProgress'
+         ELSE 'Completed' END,
+    DATEADD(DAY,-(n % 365),SYSUTCDATETIME()),
+    CASE WHEN n % 8 IN (0,1) THEN NULL
+         ELSE DATEADD(HOUR,2,DATEADD(DAY,-(n % 365),SYSUTCDATETIME())) END,
+    CHOOSE((n % 5)+1,'Fever','Headache','Routine checkup',
+           'Back pain','Abdominal discomfort'),
+    'Synthetic clinical note - not for clinical use'
+FROM N;
+GO
+
+/*==============================================================
+  5. SYNTHETIC ENCOUNTER DIAGNOSES
+==============================================================*/
+
+INSERT INTO ehr.EncounterDiagnosis
+(EncounterID, DiagnosisID, DiagnosisRole, Notes)
+SELECT
+    e.EncounterID,
+    ((e.EncounterID - 1) % 10) + 1,
+    'Primary',
+    'Synthetic diagnosis assignment'
+FROM ehr.Encounter e;
+
+INSERT INTO ehr.EncounterDiagnosis
+(EncounterID, DiagnosisID, DiagnosisRole, Notes)
+SELECT
+    e.EncounterID,
+    ((e.EncounterID + 2) % 10) + 1,
+    'Secondary',
+    'Synthetic secondary diagnosis'
+FROM ehr.Encounter e
+WHERE ((e.EncounterID + 2) % 10) + 1
+   <> ((e.EncounterID - 1) % 10) + 1;
+GO
+
+/*==============================================================
+  6. SYNTHETIC ALLERGIES
+==============================================================*/
+
+INSERT INTO ehr.PatientAllergy
+(PatientID, AllergyName, Reaction, Severity, OnsetDate)
+SELECT
+    PatientID,
+    CHOOSE((PatientID % 5)+1,
+           'Penicillin','Peanuts','Latex','Pollen','Shellfish'),
+    CHOOSE((PatientID % 4)+1,
+           'Rash','Itching','Swelling','Nausea'),
+    CHOOSE((PatientID % 3)+1,'Mild','Moderate','Severe'),
+    DATEADD(DAY,-(PatientID % 1000),CAST(GETDATE() AS DATE))
+FROM ehr.Patient
+WHERE PatientID % 3 = 0;
+GO
+
+/*==============================================================
+  7. SYNTHETIC MEDICATION ORDERS
+==============================================================*/
+
+INSERT INTO ehr.MedicationOrder
+(
+    OrderNumber, EncounterID, PatientID, ProviderID,
+    MedicationID, Dose, Frequency, Route, Quantity,
+    StartDate, EndDate, OrderStatus, Instructions
+)
+SELECT
+    CONCAT('MEDORD',RIGHT('000000' + CAST(e.EncounterID AS VARCHAR(6)),6)),
+    e.EncounterID,
+    e.PatientID,
+    e.ProviderID,
+    ((e.EncounterID - 1) % 7) + 1,
+    '1 tablet',
+    CHOOSE((e.EncounterID % 3)+1,'Once daily','Twice daily','As needed'),
+    'Oral',
+    30,
+    CAST(e.AdmissionDate AS DATE),
+    DATEADD(DAY,30,CAST(e.AdmissionDate AS DATE)),
+    CASE WHEN e.EncounterStatus = 'Completed'
+         THEN 'Completed' ELSE 'Active' END,
+    'Synthetic medication instructions'
+FROM ehr.Encounter e
+WHERE e.EncounterID % 2 = 0;
+GO
+
+/*==============================================================
+  8. SYNTHETIC LAB ORDERS AND RESULTS
+==============================================================*/
+
+INSERT INTO ehr.LabOrder
+(
+    OrderNumber, EncounterID, PatientID, ProviderID,
+    LabTestID, OrderDate, Priority, OrderStatus, SpecimenType
+)
+SELECT
+    CONCAT('LABORD',RIGHT('000000' + CAST(e.EncounterID AS VARCHAR(6)),6)),
+    e.EncounterID,
+    e.PatientID,
+    e.ProviderID,
+    ((e.EncounterID - 1) % 7) + 1,
+    e.AdmissionDate,
+    CASE WHEN e.EncounterID % 10 = 0 THEN 'Urgent' ELSE 'Routine' END,
+    'Completed',
+    'Blood'
+FROM ehr.Encounter e
+WHERE e.EncounterID % 3 = 0;
+
+INSERT INTO ehr.LabResult
+(
+    LabOrderID, ResultValue, NumericValue, UnitOfMeasure,
+    ReferenceRange, ResultFlag, ResultStatus, ResultDate, VerifiedBy
+)
+SELECT
+    lo.LabOrderID,
+    CAST(70 + (lo.LabOrderID % 50) AS VARCHAR(20)),
+    CAST(70 + (lo.LabOrderID % 50) AS DECIMAL(18,4)),
+    lt.UnitOfMeasure,
+    '70-120',
+    CASE WHEN lo.LabOrderID % 10 = 0 THEN 'High' ELSE 'Normal' END,
+    'Final',
+    DATEADD(HOUR,4,lo.OrderDate),
+    lo.ProviderID
+FROM ehr.LabOrder lo
+JOIN ref.LabTest lt ON lt.LabTestID = lo.LabTestID;
+GO
+
+/*==============================================================
+  9. SYNTHETIC VITAL SIGNS
+==============================================================*/
+
+INSERT INTO ehr.VitalSign
+(
+    EncounterID, PatientID, RecordedAt,
+    SystolicBP, DiastolicBP, HeartRate,
+    RespiratoryRate, TemperatureC, OxygenSaturation,
+    HeightCM, WeightKG, BMI
+)
+SELECT
+    e.EncounterID,
+    e.PatientID,
+    e.AdmissionDate,
+    110 + (e.EncounterID % 40),
+    65 + (e.EncounterID % 25),
+    60 + (e.EncounterID % 40),
+    12 + (e.EncounterID % 8),
+    CAST(36.0 + ((e.EncounterID % 15) / 10.0) AS DECIMAL(4,1)),
+    CAST(94 + (e.EncounterID % 7) AS DECIMAL(5,2)),
+    CAST(150 + (e.EncounterID % 40) AS DECIMAL(6,2)),
+    CAST(55 + (e.EncounterID % 45) AS DECIMAL(6,2)),
+    CAST(20 + (e.EncounterID % 12) AS DECIMAL(5,2))
+FROM ehr.Encounter e;
+GO

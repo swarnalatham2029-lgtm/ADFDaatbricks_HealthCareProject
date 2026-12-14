@@ -1,0 +1,161 @@
+{
+  "name": "pl_sql_to_adls_csv_metadata",
+  "properties": {
+    "description": "Metadata-driven pipeline reading a CSV control table to ingest Full and Incremental SQL Server tables as CSV files into ADLS Gen2.",
+    "activities": [
+      {
+        "name": "Lookup_ControlTable",
+        "type": "Lookup",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "DelimitedTextSource",
+            "storeSettings": {
+              "type": "AzureBlobFSReadSettings",
+              "recursive": true,
+              "enablePartitionDiscovery": false
+            },
+            "formatSettings": {
+              "type": "DelimitedTextReadSettings"
+            }
+          },
+          "dataset": {
+            "referenceName": "ds_control_csv",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": false
+        }
+      },
+      {
+        "name": "Filter_ActiveTables",
+        "type": "Filter",
+        "dependsOn": [
+          {
+            "activity": "Lookup_ControlTable",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "userProperties": [],
+        "typeProperties": {
+          "items": {
+            "value": "@activity('Lookup_ControlTable').output.value",
+            "type": "Expression"
+          },
+          "condition": {
+            "value": "@equals(toLower(string(item().is_active)), 'true')",
+            "type": "Expression"
+          }
+        }
+      },
+      {
+        "name": "ForEach_Table",
+        "type": "ForEach",
+        "dependsOn": [
+          {
+            "activity": "Filter_ActiveTables",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "userProperties": [],
+        "typeProperties": {
+          "items": {
+            "value": "@activity('Filter_ActiveTables').output.value",
+            "type": "Expression"
+          },
+          "isSequential": false,
+          "batchCount": 10,
+          "activities": [
+            {
+              "name": "Copy_SqlToCsv",
+              "type": "Copy",
+              "dependsOn": [],
+              "policy": {
+                "timeout": "0.12:00:00",
+                "retry": 2,
+                "retryIntervalInSeconds": 60,
+                "secureOutput": false,
+                "secureInput": false
+              },
+              "userProperties": [],
+              "typeProperties": {
+                "source": {
+                  "type": "SqlServerSource",
+                  "sqlReaderQuery": {
+                    "value": "@if(equals(toLower(string(item().load_type)), 'incremental'), concat('SELECT * FROM [', item().source_database, '].[', item().source_schema, '].[', item().source_table, '] WHERE [', item().watermark_column, '] > ''', item().last_watermark_value, ''''), concat('SELECT * FROM [', item().source_database, '].[', item().source_schema, '].[', item().source_table, ']'))",
+                    "type": "Expression"
+                  },
+                  "queryTimeout": "02:00:00",
+                  "partitionOption": "None"
+                },
+                "sink": {
+                  "type": "DelimitedTextSink",
+                  "storeSettings": {
+                    "type": "AzureBlobFSWriteSettings"
+                  },
+                  "formatSettings": {
+                    "type": "DelimitedTextWriteSettings",
+                    "quoteAllText": true,
+                    "fileExtension": ".csv"
+                  }
+                },
+                "enableStaging": false
+              },
+              "inputs": [
+                {
+                  "referenceName": "DS_SQL_Server",
+                  "type": "DatasetReference",
+                  "parameters": {
+                    "p_schema": {
+                      "value": "@item().source_schema",
+                      "type": "Expression"
+                    },
+                    "p_table": {
+                      "value": "@item().source_table",
+                      "type": "Expression"
+                    }
+                  }
+                }
+              ],
+              "outputs": [
+                {
+                  "referenceName": "ds_adls_csv_dyn",
+                  "type": "DatasetReference",
+                  "parameters": {
+                    "p_container": "medicos360",
+                    "p_folder": {
+                      "value": "@concat(item().target_schema, '/load_type=', item().load_type, '/run_date=', pipeline().parameters.p_run_date, '/run_id=', pipeline().parameters.p_run_id)",
+                      "type": "Expression"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "parameters": {
+      "p_run_date": {
+        "type": "string",
+        "defaultValue": "@formatDateTime(utcNow(), 'yyyy-MM-dd')"
+      },
+      "p_run_id": {
+        "type": "string",
+        "defaultValue": "@pipeline().RunId"
+      }
+    },
+    "annotations": []
+  }
+}

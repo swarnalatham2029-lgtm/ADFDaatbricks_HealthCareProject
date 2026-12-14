@@ -1,0 +1,167 @@
+
+USE HealthcareEHR;
+GO
+
+/* Patient master view */
+CREATE OR ALTER VIEW ehr.vw_Patient
+AS
+SELECT
+    PatientID,
+    MRN,
+    FirstName,
+    LastName,
+    CONCAT(FirstName,' ',LastName) AS PatientName,
+    DateOfBirth,
+    DATEDIFF(YEAR,DateOfBirth,GETDATE())
+      - CASE WHEN DATEADD(YEAR,DATEDIFF(YEAR,DateOfBirth,GETDATE()),
+                          DateOfBirth) > GETDATE()
+             THEN 1 ELSE 0 END AS Age,
+    Gender,
+    City,
+    StateCode,
+    PreferredLanguage,
+    RegistrationDate,
+    IsActive,
+    CreatedAt,
+    ModifiedAt
+FROM ehr.Patient;
+GO
+
+/* Encounter detail view */
+CREATE OR ALTER VIEW ehr.vw_EncounterDetails
+AS
+SELECT
+    e.EncounterID,
+    e.EncounterNumber,
+    p.PatientID,
+    p.MRN,
+    CONCAT(p.FirstName,' ',p.LastName) AS PatientName,
+    p.DateOfBirth,
+    p.Gender,
+    e.EncounterType,
+    e.EncounterStatus,
+    e.AdmissionDate,
+    e.DischargeDate,
+    f.FacilityName,
+    pr.ProviderID,
+    CONCAT(pr.FirstName,' ',pr.LastName) AS ProviderName,
+    pr.Specialty,
+    e.ChiefComplaint,
+    e.CreatedAt,
+    e.ModifiedAt
+FROM ehr.Encounter e
+JOIN ehr.Patient p ON p.PatientID = e.PatientID
+JOIN ref.Facility f ON f.FacilityID = e.FacilityID
+JOIN ref.Provider pr ON pr.ProviderID = e.ProviderID;
+GO
+
+/* Encounter diagnosis view */
+CREATE OR ALTER VIEW ehr.vw_EncounterDiagnosis
+AS
+SELECT
+    ed.EncounterDiagnosisID,
+    e.EncounterNumber,
+    p.MRN,
+    d.DiagnosisCode,
+    d.DiagnosisSystem,
+    d.DiagnosisName,
+    ed.DiagnosisRole,
+    ed.DiagnosisDate
+FROM ehr.EncounterDiagnosis ed
+JOIN ehr.Encounter e ON e.EncounterID = ed.EncounterID
+JOIN ehr.Patient p ON p.PatientID = e.PatientID
+JOIN ref.Diagnosis d ON d.DiagnosisID = ed.DiagnosisID;
+GO
+
+/* Medication order view */
+CREATE OR ALTER VIEW ehr.vw_MedicationOrders
+AS
+SELECT
+    mo.MedicationOrderID,
+    mo.OrderNumber,
+    mo.EncounterID,
+    p.MRN,
+    m.MedicationCode,
+    m.MedicationName,
+    m.Strength,
+    mo.Dose,
+    mo.Frequency,
+    mo.Route,
+    mo.Quantity,
+    mo.StartDate,
+    mo.EndDate,
+    mo.OrderStatus,
+    mo.CreatedAt,
+    mo.ModifiedAt
+FROM ehr.MedicationOrder mo
+JOIN ehr.Patient p ON p.PatientID = mo.PatientID
+JOIN ref.Medication m ON m.MedicationID = mo.MedicationID;
+GO
+
+/* Laboratory result view */
+CREATE OR ALTER VIEW ehr.vw_LabResults
+AS
+SELECT
+    lo.LabOrderID,
+    lo.OrderNumber,
+    p.MRN,
+    e.EncounterNumber,
+    lt.TestCode,
+    lt.TestName,
+    lo.OrderDate,
+    lo.OrderStatus,
+    lr.ResultValue,
+    lr.NumericValue,
+    lr.UnitOfMeasure,
+    lr.ReferenceRange,
+    lr.ResultFlag,
+    lr.ResultStatus,
+    lr.ResultDate,
+    lr.ModifiedAt
+FROM ehr.LabOrder lo
+JOIN ehr.Patient p ON p.PatientID = lo.PatientID
+JOIN ehr.Encounter e ON e.EncounterID = lo.EncounterID
+JOIN ref.LabTest lt ON lt.LabTestID = lo.LabTestID
+LEFT JOIN ehr.LabResult lr ON lr.LabOrderID = lo.LabOrderID;
+GO
+
+/* Patient clinical summary */
+CREATE OR ALTER VIEW ehr.vw_PatientClinicalSummary
+AS
+SELECT
+    p.PatientID,
+    p.MRN,
+    p.FirstName,
+    p.LastName,
+    COUNT(DISTINCT e.EncounterID) AS TotalEncounters,
+    MAX(e.AdmissionDate) AS LastEncounterDate,
+    COUNT(DISTINCT mo.MedicationOrderID) AS MedicationOrderCount,
+    COUNT(DISTINCT lo.LabOrderID) AS LabOrderCount
+FROM ehr.Patient p
+LEFT JOIN ehr.Encounter e ON e.PatientID = p.PatientID
+LEFT JOIN ehr.MedicationOrder mo ON mo.PatientID = p.PatientID
+LEFT JOIN ehr.LabOrder lo ON lo.PatientID = p.PatientID
+GROUP BY
+    p.PatientID,p.MRN,p.FirstName,p.LastName;
+GO
+
+/* Extraction view: source tables should generally be extracted
+   separately for CDC/incremental processing. */
+CREATE OR ALTER VIEW ehr.vw_EncounterExtract
+AS
+SELECT
+    EncounterID,
+    EncounterNumber,
+    PatientID,
+    ProviderID,
+    FacilityID,
+    AppointmentID,
+    EncounterType,
+    EncounterStatus,
+    AdmissionDate,
+    DischargeDate,
+    ChiefComplaint,
+    CreatedAt,
+    ModifiedAt
+FROM ehr.Encounter;
+GO

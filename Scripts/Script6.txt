@@ -1,0 +1,72 @@
+
+USE HealthcareEHR;
+GO
+
+/* Enable CDC at database level */
+EXEC sys.sp_cdc_enable_db;
+GO
+
+/* Enable CDC on core EHR tables */
+
+EXEC sys.sp_cdc_enable_table
+    @source_schema = 'ehr',
+    @source_name = 'Patient',
+    @role_name = NULL,
+    @supports_net_changes = 1;
+GO
+
+EXEC sys.sp_cdc_enable_table
+    @source_schema = 'ehr',
+    @source_name = 'Encounter',
+    @role_name = NULL,
+    @supports_net_changes = 1;
+GO
+
+EXEC sys.sp_cdc_enable_table
+    @source_schema = 'ehr',
+    @source_name = 'EncounterDiagnosis',
+    @role_name = NULL,
+    @supports_net_changes = 1;
+GO
+
+EXEC sys.sp_cdc_enable_table
+    @source_schema = 'ehr',
+    @source_name = 'MedicationOrder',
+    @role_name = NULL,
+    @supports_net_changes = 1;
+GO
+
+EXEC sys.sp_cdc_enable_table
+    @source_schema = 'ehr',
+    @source_name = 'LabOrder',
+    @role_name = NULL,
+    @supports_net_changes = 1;
+GO
+
+EXEC sys.sp_cdc_enable_table
+    @source_schema = 'ehr',
+    @source_name = 'LabResult',
+    @role_name = NULL,
+    @supports_net_changes = 1;
+GO
+
+EXEC sys.sp_cdc_enable_table
+    @source_schema = 'ehr',
+    @source_name = 'VitalSign',
+    @role_name = NULL,
+    @supports_net_changes = 1;
+GO
+
+/* Check enabled CDC capture instances */
+SELECT
+    s.name AS SchemaName,
+    t.name AS TableName,
+    ct.capture_instance,
+    ct.supports_net_changes
+FROM cdc.change_tables ct
+JOIN sys.tables t
+    ON t.object_id = ct.source_object_id
+JOIN sys.schemas s
+    ON s.schema_id = t.schema_id
+ORDER BY s.name, t.name;
+GO

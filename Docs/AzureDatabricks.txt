@@ -1,0 +1,33 @@
+https://www.youtube.com/watch?v=I1pFg_UYcl8
+https://www.youtube.com/watch?v=E26kjIFh_X4
+
+https://www.google.com/search?q=Create+an+Azure+Databricks+workspace+it+was+asking+managed+resourcegroupname%3F&oq=Create+an+Azure+Databricks+workspace+it+was+asking+managed+resourcegroupname%3F&gs_lcrp=EgZjaHJvbWUyBggAEEUYOTIHCAEQIRiPAjIHCAIQIRiPAtIBCTExNjUyajBqOagCBrACAQ&sourceid=chrome&source=chrome.ob&ie=UTF-8&mstk=AUtExfAodkNAyIVsvZLabNxGHW_SMD2XY0YLGWpD7jFfzju95Uw5NcvngnC3Ot-WPDrlMfjWXIn3M6KsyLrajA7-SjDQqL0dfvKjcHqFYrRRcoudPvQAvrVUjE_1AEnELyMt0BwbY1yIorIcqLjvoznjd_s3KI7TSV4tBPlxredA-mx7ZnnYMUHDOBTWQDdCEtRs7y2Uro3lMvTNzGnTGFFDshRmM14YpbfCyQvcsXsgPaq070WplaNu6E3s6PnHy3fe8VhMfse-x5_CsjGsib6nOPMxiS5vCZNTL1TGWIPUdCVYom25ybLC-ltEf_kVwMq6d5onTTD1lxwNfg&csuir=1&udm=50&aioh=3&aep=154&mtid=R_cfa773EeirhvcP14WkmQQ#aof=1
+
+
+https://www.youtube.com/watch?v=FTDecDchRkw
+libru
+
+external integration to adlsgen2
+
+mapping sheet
+task list
+raw to bronze (optional)
+bronze to silver
+silver to gold
+
+dev workspace adn integrate with GitHub
+lakehouse bronze
+ catalog 
+  schema tables
+lakehouse silver
+lakehouse gold
+
+ADLS
+bronze  
+
+
+
+Databrcisk
+bronze
+silver 
+
